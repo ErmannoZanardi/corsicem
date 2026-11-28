@@ -229,7 +229,7 @@
           const brandCertBg = brandObj?.certificateBgUrl || '';
 
           const matchedCourse = courses.find(c => c.id === reg.courseId || c.title === reg.courseTitle);
-          const courseSpeaker = matchedCourse?.speaker || 'Ermanno Zanardi';
+          const courseSpeakers = parseSpeakers(matchedCourse?.speaker || 'Ermanno Zanardi').slice(0, 4);
           const courseLevel = matchedCourse?.level || reg.level || 'N/D';
 
           const hexToRgb = (hex) => {
@@ -336,38 +336,55 @@
               } catch(err) { console.error('Errore inserimento QR nel PDF:', err); }
             }
 
+            // Firme: una per ogni relatore + quella dell'azienda erogatrice, distribuite sulla riga.
+            // Con un solo relatore la posizione resta quella di sempre.
+            const slotCount = courseSpeakers.length + 1;
+            let slotW = 55;
+            let centers;
+            if (slotCount <= 2) {
+              centers = [87.5, 209.5];
+            } else {
+              const x0 = 58, x1 = 277;
+              slotW = Math.min(55, (x1 - x0 - (slotCount - 1) * 8) / slotCount);
+              centers = Array.from({ length: slotCount }, (_, i) => x0 + slotW / 2 + i * ((x1 - x0 - slotW) / (slotCount - 1)));
+            }
             doc.setDrawColor(200, 205, 215);
             doc.setLineWidth(0.5);
-            doc.line(60, 180, 115, 180);
-            doc.line(182, 180, 237, 180);
+            centers.forEach(cx => doc.line(cx - slotW / 2, 180, cx + slotW / 2, 180));
 
             // Firme (immagini caricate dal backend) sopra le linee di firma
             const drawSignature = (dataUrl, centerX) => {
               if (!dataUrl) return;
               try {
                 const props = doc.getImageProperties(dataUrl);
-                const maxW = 50, maxH = 16;
+                const maxW = Math.min(50, slotW - 4), maxH = 16;
                 const ratio = Math.min(maxW / props.width, maxH / props.height);
                 const w = props.width * ratio;
                 const h = props.height * ratio;
                 doc.addImage(dataUrl, 'PNG', centerX - w / 2, 179 - h, w, h);
               } catch (err) { console.error('Errore inserimento firma:', err); }
             };
-            const speakerSigKey = Object.keys((signatures && signatures.speakers) || {}).find(k => k.trim().toLowerCase() === String(courseSpeaker).trim().toLowerCase());
-            drawSignature(speakerSigKey ? signatures.speakers[speakerSigKey] : null, 87.5);
-            drawSignature(signatures && signatures.company, 209.5);
-            
+            courseSpeakers.forEach((name, i) => {
+              const k = Object.keys((signatures && signatures.speakers) || {}).find(x => x.trim().toLowerCase() === name.trim().toLowerCase());
+              drawSignature(k ? signatures.speakers[k] : null, centers[i]);
+            });
+            const companyCx = centers[slotCount - 1];
+            drawSignature(signatures && signatures.company, companyCx);
+
             doc.setFont("helvetica", "normal");
             doc.setFontSize(8.5);
             doc.setTextColor(80, 90, 105);
-            doc.text("Il Relatore", 87.5, 185, { align: 'center' });
-            doc.text("Azienda erogatrice del corso:", 209.5, 185, { align: 'center' });
+            courseSpeakers.forEach((name, i) => doc.text("Il Relatore", centers[i], 185, { align: 'center' }));
+            doc.splitTextToSize("Azienda erogatrice del corso:", slotW + 6).slice(0, 2).forEach((l, i) => doc.text(l, companyCx, 185 + i * 3.6, { align: 'center' }));
 
             doc.setFont("helvetica", "bold");
-            doc.setFontSize(10);
             doc.setTextColor(r, g, b);
-            doc.text(courseSpeaker, 87.5, 190, { align: 'center' });
-            doc.text(companyName, 209.5, 190, { align: 'center' });
+            const nameSize = slotCount >= 4 ? 8.5 : 10;
+            doc.setFontSize(nameSize);
+            const nameY = slotCount >= 4 ? 193 : 190;
+            const drawName = (txt, cx) => doc.splitTextToSize(txt, slotW + 6).slice(0, 2).forEach((l, i) => doc.text(l, cx, nameY + i * (nameSize * 0.42), { align: 'center' }));
+            courseSpeakers.forEach((name, i) => drawName(name, centers[i]));
+            drawName(companyName, companyCx);
 
             if (mode === 'save') {
               const safeName = (reg.fullName || 'partecipante').replace(/[^A-Za-z0-9]+/g, '_');
@@ -617,7 +634,7 @@
         if (fields.date && course.date) rows.push('<strong>Data:</strong> ' + esc(course.date));
         if (fields.time && course.time) rows.push('<strong>Orario:</strong> ' + esc(course.time));
         if (fields.location && loc) rows.push('<strong>Luogo:</strong> ' + locHtml);
-        if (fields.speaker && course.speaker) rows.push('<strong>Relatore:</strong> ' + esc(course.speaker));
+        if (fields.speaker && course.speaker) rows.push('<strong>' + speakersLabel(course.speaker) + ':</strong> ' + esc(formatSpeakers(course.speaker)));
         if (fields.courseId && courseIdLabel(course)) rows.push('<strong>ID corso:</strong> ' + esc(courseIdLabel(course)));
         return rows.length ? '<p>' + rows.join('<br>') + '</p>' : '';
       }
@@ -629,6 +646,17 @@
         }
         return emailjs.send(service, template, params);
       }
+
+      // Relatori: nel corso sono salvati in un solo testo separato da ";" (es. "Mario Rossi; Anna Bianchi")
+      function parseSpeakers(str) {
+        return String(str || '').split(/\s*;\s*/).map(x => x.trim()).filter(Boolean);
+      }
+      function formatSpeakers(str) {
+        const l = parseSpeakers(str);
+        if (l.length <= 1) return l[0] || '';
+        return l.slice(0, -1).join(', ') + ' e ' + l[l.length - 1];
+      }
+      function speakersLabel(str) { return parseSpeakers(str).length > 1 ? 'Relatori' : 'Relatore'; }
 
       // ID corso da stampare (codice salvato, oppure AAMMGG_HHMM calcolato da data e ora)
       function courseIdLabel(c) {
@@ -913,7 +941,8 @@
         const c = course || {};
         const courseTitle = c.title || reg.courseTitle || '';
         const courseDate = c.date || reg.date || '';
-        const speaker = c.speaker || (course ? 'Ermanno Zanardi' : '');
+        const speaker = formatSpeakers(c.speaker || (course ? 'Ermanno Zanardi' : ''));
+        const spkLabel = speakersLabel(c.speaker || 'x');
         const locationText = badgeLocationText(c);
 
         const brandObj = (brands || []).find(b => b.name === reg.brandName);
@@ -1039,7 +1068,7 @@
           const titleLines = doc.splitTextToSize(`${courseDate}${courseDate && courseTitle ? ' · ' : ''}${courseTitle}`, leftW).slice(0, 3);
           doc.setFont('helvetica', 'normal');
           doc.setFontSize(10);
-          const speakerLines = speaker ? doc.splitTextToSize(`Relatore: ${speaker}`, leftW).slice(0, 2) : [];
+          const speakerLines = speaker ? doc.splitTextToSize(`${spkLabel}: ${speaker}`, leftW).slice(0, 2) : [];
           const lhName = nameSize * PT * 1.15;
           const total =
             nameLines.length * lhName + 3 +
@@ -1130,7 +1159,7 @@
           (c.duration || courseIdLabel(c)) ? [c.duration ? `Durata: ${c.duration}` : '', courseIdLabel(c) ? `ID corso: ${courseIdLabel(c)}` : ''].filter(Boolean).join('  ·  ') : '',
           c.modality ? `Modalità: ${c.modality}` : '',
           locationText,
-          speaker ? `Relatore: ${speaker}` : '',
+          speaker ? `${spkLabel}: ${speaker}` : '',
           `Organizzato da: ${companyName || ''}`
         ].filter(Boolean);
         doc.setFont('helvetica', 'normal');
@@ -2542,7 +2571,7 @@ if (window.emailjs) {
                 qr_code_url: qrCodeUrl,
                 badge_url: badgeLink,
                 badge_block: buildTicketBlockHtml(generatedTicketCode, qrCodeUrl, badgeLink),
-                message: `Grazie per esserti iscritto al corso:\n\nScarica e stampa il tuo badge (con il QR code per il check-in): ${badgeLink}\n\nCorso: ${selectedCourse.title}\nMarchio: ${selectedCourse.brandName}\nData: ${selectedCourse.date}\nOrario: ${selectedCourse.time}\nSede / Piattaforma: ${selectedCourse.location}\nLivello: ${selectedCourse.level || 'Base'}\nRelatore: ${selectedCourse.speaker || 'Ermanno Zanardi'}\n\nTi aspettiamo!`
+                message: `Grazie per esserti iscritto al corso:\n\nScarica e stampa il tuo badge (con il QR code per il check-in): ${badgeLink}\n\nCorso: ${selectedCourse.title}\nMarchio: ${selectedCourse.brandName}\nData: ${selectedCourse.date}\nOrario: ${selectedCourse.time}\nSede / Piattaforma: ${selectedCourse.location}\nLivello: ${selectedCourse.level || 'Base'}\nRelatore: ${formatSpeakers(selectedCourse.speaker || 'Ermanno Zanardi')}\n\nTi aspettiamo!`
               });
 
               // Email di notifica per l'amministratore
@@ -2769,7 +2798,7 @@ if (window.emailjs) {
         };
 
         const handleDeleteStaff = async (p) => {
-          const inCourses = courses.filter(c => (c.speaker || '').trim().toLowerCase() === staffFullName(p).toLowerCase()).length;
+          const inCourses = courses.filter(c => parseSpeakers(c.speaker).some(n => n.toLowerCase() === staffFullName(p).toLowerCase())).length;
           if (!confirm(`Eliminare ${staffFullName(p)} dallo staff?` + (inCourses ? `\n\nÈ indicato come relatore in ${inCourses} corsi: i corsi restano com'è, ma senza più la scheda staff.` : ''))) return;
           const { error } = await supabaseClient.from('staff').delete().eq('id', p.id);
           if (error) { alert('Errore: ' + error.message); return; }
@@ -2778,7 +2807,7 @@ if (window.emailjs) {
 
         // Importa i relatori già presenti nei corsi / nelle firme come persone dello staff
         const missingSpeakers = Array.from(new Set(
-          [...courses.map(c => c.speaker), ...Object.keys((signatures && signatures.speakers) || {})]
+          [...courses.flatMap(c => parseSpeakers(c.speaker)), ...Object.keys((signatures && signatures.speakers) || {})]
             .map(x => (x || '').trim()).filter(Boolean)
         )).filter(n => !staff.some(p => staffFullName(p).toLowerCase() === n.toLowerCase()));
 
@@ -2977,6 +3006,7 @@ if (window.emailjs) {
         const handleAddCourseSubmit = async (e) => {
           e.preventDefault();
 
+          if (!parseSpeakers(newCourseData.speaker).length) { alert('Scegli almeno un relatore.'); return; }
           const finalCode = (newCourseData.code || makeCourseCode(newCourseData.date, newCourseData.time) || '').trim();
           if (finalCode && courses.some(c => c.id !== editingCourseId && (c.code || '').trim() === finalCode)) {
             alert(`Esiste già un corso con codice ${finalCode}. Cambia l'orario oppure modifica il codice corso.`);
@@ -3230,7 +3260,7 @@ if (window.emailjs) {
               doc.text(course.date || 'N/D', 130, 165);
               doc.text(course.time || 'N/D', 150, 165);
               doc.text(course.duration || 'N/D', 175, 165);
-              doc.text(course.speaker || 'Ermanno Zanardi', 130, 180);
+              doc.text(formatSpeakers(course.speaker || 'Ermanno Zanardi'), 130, 180);
               doc.text(course.modality || 'N/D', 130, 195);
               doc.text(course.level || 'Base', 130, 210);
               doc.text(course.price || 'Gratuito', 130, 225);
@@ -3323,7 +3353,7 @@ if (window.emailjs) {
               };
 
               addDetailRow("Livello:", course.level || 'Base');
-              addDetailRow("Relatore:", course.speaker || 'Ermanno Zanardi');
+              addDetailRow(speakersLabel(course.speaker) + ":", formatSpeakers(course.speaker || 'Ermanno Zanardi'));
               addDetailRow("Data:", course.date);
               addDetailRow("Orario:", course.time);
               addDetailRow("Durata:", course.duration);
@@ -3629,7 +3659,7 @@ if (window.emailjs) {
           content += `ID Corso: ${course.code || makeCourseCode(course.date, course.time)}\n`;
           content += `Marchio: ${course.brandName}\n`;
           content += `Data: ${course.date} (${course.time})\n`;
-          content += `Relatore: ${course.speaker || 'Ermanno Zanardi'}\n`;
+          content += `${speakersLabel(course.speaker)}: ${formatSpeakers(course.speaker || 'Ermanno Zanardi')}\n`;
           content += `Azienda Erogatrice: ${companyName}\n`;
           content += `Totale ${onlyPresent ? 'Presenti' : 'Iscritti'}: ${regsToExport.length} (su ${courseRegs.length} totali)\n`;
           content += `=========================================\n\n`;
@@ -3752,7 +3782,7 @@ if (window.emailjs) {
             "Titolo Corso": r.courseTitle,
             "Marchio": r.brandName,
             "Data Corso": course.date,
-            "Relatore": course.speaker || 'Ermanno Zanardi'
+            "Relatore": formatSpeakers(course.speaker || 'Ermanno Zanardi')
           }));
 
           const worksheet = XLSX.utils.json_to_sheet(dataToExport);
@@ -3952,7 +3982,7 @@ if (window.emailjs) {
                                 <div className="mb-4 pb-4 border-b border-slate-100">
                                   <span className="text-slate-400 font-bold uppercase block mb-1 text-xs tracking-wider">RELATORE DEL CORSO</span>
                                   <span className="font-extrabold text-slate-800 text-sm sm:text-base flex items-center gap-1.5">
-                                    <span>🎤</span> {course.speaker || 'Ermanno Zanardi'}
+                                    <span>🎤</span> {formatSpeakers(course.speaker || 'Ermanno Zanardi')}
                                   </span>
                                 </div>
 
@@ -4047,7 +4077,7 @@ if (window.emailjs) {
                                 Livello: {courseLevel}
                               </span>
                               <span className="text-xs font-bold text-slate-700 bg-white px-3 py-1 rounded-xl border border-slate-200">
-                                🎤 Relatore: <strong>{selectedCourse.speaker || 'Ermanno Zanardi'}</strong>
+                                🎤 {speakersLabel(selectedCourse.speaker)}: <strong>{formatSpeakers(selectedCourse.speaker || 'Ermanno Zanardi')}</strong>
                               </span>
                             </div>
                             <p className="text-xs text-slate-600 pt-1">📅 <strong>Data:</strong> {selectedCourse.date} ({selectedCourse.time})</p>
@@ -4350,7 +4380,7 @@ if (window.emailjs) {
                                           <span className="bg-red-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-md">🔒 Iscrizioni chiuse</span>
                                         )}
                                       </div>
-                                      <span className="text-xs text-slate-500 font-medium">📅 {course.date} ({course.time}) | 🎤 {course.speaker || 'Ermanno Zanardi'} | 📍 {course.location}</span>
+                                      <span className="text-xs text-slate-500 font-medium">📅 {course.date} ({course.time}) | 🎤 {formatSpeakers(course.speaker || 'Ermanno Zanardi')} | 📍 {course.location}</span>
                                     </div>
                                   </div>
 
@@ -4457,7 +4487,7 @@ if (window.emailjs) {
                                             <button type="button" onClick={() => applyMailChangedPreset(course)} disabled={mailBusy} className="mb-3 px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs font-bold" title="Precompila oggetto, testo, dati aggiornati e badge">🔁 Il corso è cambiato: avvisa e reinvia il badge aggiornato</button>
                                             <div className="text-xs font-semibold text-slate-700 mb-1">Dati del corso da inserire nell'email</div>
                                             <div className="flex flex-wrap gap-x-4 gap-y-1 mb-3">
-                                              {[['title', 'Titolo'], ['date', 'Data'], ['time', 'Orario'], ['location', 'Luogo / link'], ['speaker', 'Relatore'], ['courseId', 'ID corso']].map(([k, label]) => (
+                                              {[['title', 'Titolo'], ['date', 'Data'], ['time', 'Orario'], ['location', 'Luogo / link'], ['speaker', 'Relatore/i'], ['courseId', 'ID corso']].map(([k, label]) => (
                                                 <label key={k} className="flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
                                                   <input type="checkbox" checked={!!mailFields[k]} onChange={e => setMailFields({ ...mailFields, [k]: e.target.checked })} disabled={mailBusy} /> {label}
                                                 </label>
@@ -4913,17 +4943,29 @@ if (window.emailjs) {
                             </select>
                           </div>
                           <div>
-                            <label className="block text-xs font-semibold text-slate-700 mb-1">Relatore del Corso *</label>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">Relatore/i del Corso *</label>
                             {staff.some(p => p.active) ? (
-                              <select name="speaker" required value={newCourseData.speaker} onChange={handleNewCourseChange} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#1b365d] bg-white">
-                                <option value="">Scegli il relatore…</option>
-                                {Array.from(new Set([...staff.filter(p => p.active).map(staffFullName), newCourseData.speaker].filter(Boolean))).map(n => (
-                                  <option key={n} value={n}>{n}{staff.some(p => staffFullName(p) === n) ? '' : ' (non nello staff)'}</option>
-                                ))}
-                              </select>
+                              <div className="border border-slate-300 rounded-xl p-3 bg-white space-y-1.5 max-h-48 overflow-y-auto">
+                                {Array.from(new Set([...staff.filter(p => p.active).map(staffFullName), ...parseSpeakers(newCourseData.speaker)])).map(n => {
+                                  const chosen = parseSpeakers(newCourseData.speaker).includes(n);
+                                  const known = staff.some(p => staffFullName(p) === n);
+                                  return (
+                                    <label key={n} className="flex items-center gap-2 text-sm text-slate-800 cursor-pointer">
+                                      <input type="checkbox" checked={chosen} onChange={() => {
+                                        const cur = parseSpeakers(newCourseData.speaker);
+                                        if (!chosen && cur.length >= 4) { alert('Puoi indicare al massimo 4 relatori per corso.'); return; }
+                                        const next = chosen ? cur.filter(x => x !== n) : [...cur, n];
+                                        setNewCourseData({ ...newCourseData, speaker: next.join('; ') });
+                                      }} />
+                                      {n}{known ? '' : <span className="text-[11px] text-slate-400"> (non nello staff)</span>}
+                                    </label>
+                                  );
+                                })}
+                              </div>
                             ) : (
-                              <input type="text" name="speaker" required value={newCourseData.speaker} onChange={handleNewCourseChange} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#1b365d]" placeholder="Es. Ermanno Zanardi" />
+                              <input type="text" name="speaker" required value={newCourseData.speaker} onChange={handleNewCourseChange} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#1b365d]" placeholder="Es. Mario Rossi; Anna Bianchi (più relatori separati da ;)" />
                             )}
+                            {staff.some(p => p.active) && <p className="text-[11px] text-slate-500 mt-1">Spunta uno o più relatori (max 4): nell'attestato avranno ciascuno la propria firma.</p>}
                             <p className="text-[11px] text-slate-400 mt-1">L'elenco dei relatori si gestisce nella sezione <button type="button" onClick={() => setAdminTab('staff-management')} className="underline font-semibold">👥 Staff</button> (con firma e badge).</p>
                           </div>
                         </div>
