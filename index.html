@@ -1053,8 +1053,10 @@
         const buildBlocks = (nameSize) => {
           doc.setFont('helvetica', 'bold');
           doc.setFontSize(nameSize);
-          const nameLines = doc.splitTextToSize((reg.fullName || '').trim(), leftW);
-          const nameTooWide = nameLines.some(l => doc.getTextWidth(l) > leftW);
+          // Badge staff: il nome non deve finire sotto la fascia diagonale in alto a destra
+          const nameW = isStaff ? Math.min(leftW, BW - M - 20) : leftW;
+          const nameLines = doc.splitTextToSize((reg.fullName || '').trim(), nameW);
+          const nameTooWide = nameLines.some(l => doc.getTextWidth(l) > nameW);
           doc.setFont('helvetica', 'normal');
           doc.setFontSize(14);
           doc.setFont('helvetica', 'bold');
