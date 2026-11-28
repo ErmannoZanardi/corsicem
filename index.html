@@ -1016,11 +1016,11 @@
         const isStaff = !!reg.isStaff;
         const bandRgb = isStaff ? [31, 41, 55] : rgb;
         rect(qb, 0, 0, BW, 17, bandRgb);
-        txt(qb, isStaff ? 'STAFF' : String(reg.brandName || 'CORSO').toUpperCase(), M, 11.2, { size: 15, style: 'bold', color: [255, 255, 255] });
+        txt(qb, String(reg.brandName || 'CORSO').toUpperCase(), M, 11.2, { size: 15, style: 'bold', color: [255, 255, 255] });
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(8);
         const orgShort = doc.splitTextToSize(String(companyName || ''), 70)[0] || '';
-        txt(qb, orgShort, BW - M, 10.8, { size: 8, color: [255, 255, 255], align: 'right' });
+        if (!isStaff) txt(qb, orgShort, BW - M, 10.8, { size: 8, color: [255, 255, 255], align: 'right' }); // sul badge staff l'angolo è occupato dalla fascia STAFF
 
         const hasQr = isStaff ? !!(reg.phone || reg.email) : !!reg.shareContact; // QR contatto: clienti solo con consenso, staff sempre se ci sono recapiti
         const qrSize = 34;
@@ -1121,6 +1121,29 @@
           txt(qb, 'per salvare il contatto', qrX + qrSize / 2, qrV + qrSize + 7, { size: 6.5, style: 'bold', color: GRAY, align: 'center' });
         } catch (err) {
           console.error('Errore QR badge:', err);
+        }
+
+        // Fascia diagonale "STAFF" nell'angolo in alto a destra (stile etichetta "Novità": ambra con testo scuro)
+        if (isStaff) {
+          const ra = 12, rb = 29, rm = (ra + rb) / 2;
+          const P = (uFromRight, vv) => [px(qb, qb.l + BW - uFromRight), py(qb, qb.t + vv)];
+          doc.setFillColor(251, 191, 36);
+          const p1 = P(0, ra), p2 = P(ra, 0), p3 = P(rb, 0), p4 = P(0, rb);
+          doc.triangle(p1[0], p1[1], p2[0], p2[1], p3[0], p3[1], 'F');
+          doc.triangle(p1[0], p1[1], p3[0], p3[1], p4[0], p4[1], 'F');
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(13);
+          doc.setTextColor(15, 23, 42);
+          const label = 'STAFF';
+          const cs = 0.5; // spaziatura tra le lettere
+          const tw = doc.getTextWidth(label) + cs * (label.length - 1);
+          const capH = 13 * PT * 0.72;
+          const c = P(rm / 2, rm / 2); // centro della fascia
+          const k = Math.SQRT1_2;
+          // direzione del testo (scende verso destra) e spostamento per centrare le lettere sulla fascia
+          const sx = c[0] - (tw / 2) * k + (capH / 2) * (-k);
+          const sy = c[1] - (tw / 2) * k + (capH / 2) * (k);
+          doc.text(label, sx, sy, { angle: -45, charSpace: cs });
         }
 
         // ================= RETRO (quadrante in alto a sinistra): informazioni sul corso =================
