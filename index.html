@@ -1115,7 +1115,7 @@
         // QR code contatto (solo con consenso)
         if (hasQr) try {
           const qrUrl = qrPngDataUrl(buildVCard(reg));
-          const qrV = portrait ? qrPortraitV : 24;
+          const qrV = portrait ? qrPortraitV : (isStaff ? 38 : 24); // badge staff: QR più in basso per lasciare spazio alla fascia
           doc.addImage(qrUrl, 'PNG', qb.x + qb.l + qrX, qb.y + qb.t + qrV, qrSize, qrSize);
           txt(qb, 'Inquadra con la fotocamera', qrX + qrSize / 2, qrV + qrSize + 4, { size: 6.5, style: 'bold', color: GRAY, align: 'center' });
           txt(qb, 'per salvare il contatto', qrX + qrSize / 2, qrV + qrSize + 7, { size: 6.5, style: 'bold', color: GRAY, align: 'center' });
@@ -1125,19 +1125,20 @@
 
         // Fascia diagonale "STAFF" nell'angolo in alto a destra (stile etichetta "Novità": ambra con testo scuro)
         if (isStaff) {
-          const ra = 12, rb = 29, rm = (ra + rb) / 2;
+          const ra = 9, rb = 40, rm = (ra + rb) / 2;
           const P = (uFromRight, vv) => [px(qb, qb.l + BW - uFromRight), py(qb, qb.t + vv)];
           doc.setFillColor(251, 191, 36);
           const p1 = P(0, ra), p2 = P(ra, 0), p3 = P(rb, 0), p4 = P(0, rb);
           doc.triangle(p1[0], p1[1], p2[0], p2[1], p3[0], p3[1], 'F');
           doc.triangle(p1[0], p1[1], p3[0], p3[1], p4[0], p4[1], 'F');
           doc.setFont('helvetica', 'bold');
-          doc.setFontSize(13);
+          const ribSize = 20;
+          doc.setFontSize(ribSize);
           doc.setTextColor(15, 23, 42);
           const label = 'STAFF';
           const cs = 0.5; // spaziatura tra le lettere
           const tw = doc.getTextWidth(label) + cs * (label.length - 1);
-          const capH = 13 * PT * 0.72;
+          const capH = ribSize * PT * 0.72;
           const c = P(rm / 2, rm / 2); // centro della fascia
           const k = Math.SQRT1_2;
           // direzione del testo (scende verso destra) e spostamento per centrare le lettere sulla fascia
