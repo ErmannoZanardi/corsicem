@@ -680,6 +680,7 @@
           `FN:${vCardEscape(fullName)}`
         ];
         if (reg.company) lines.push(`ORG:${vCardEscape(reg.company)}`);
+        if (reg.staffRole) lines.push(`TITLE:${vCardEscape(reg.staffRole)}`);
         if (phone) lines.push(`TEL;TYPE=CELL:${phone}`);
         if (reg.email) lines.push(`EMAIL;TYPE=WORK:${vCardEscape(reg.email)}`);
         if (reg.city) lines.push(`ADR;TYPE=WORK:;;;${vCardEscape(reg.city)};;;`);
@@ -983,14 +984,16 @@
         const qb = Q.badge;
         const BW = qb.w;
         const BH = qb.h;
-        rect(qb, 0, 0, BW, 17, rgb);
-        txt(qb, String(reg.brandName || 'CORSO').toUpperCase(), M, 11.2, { size: 15, style: 'bold', color: [255, 255, 255] });
+        const isStaff = !!reg.isStaff;
+        const bandRgb = isStaff ? [31, 41, 55] : rgb;
+        rect(qb, 0, 0, BW, 17, bandRgb);
+        txt(qb, isStaff ? 'STAFF' : String(reg.brandName || 'CORSO').toUpperCase(), M, 11.2, { size: 15, style: 'bold', color: [255, 255, 255] });
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(8);
         const orgShort = doc.splitTextToSize(String(companyName || ''), 70)[0] || '';
         txt(qb, orgShort, BW - M, 10.8, { size: 8, color: [255, 255, 255], align: 'right' });
 
-        const hasQr = !!reg.shareContact; // QR contatto solo se il partecipante ha dato il consenso
+        const hasQr = isStaff ? !!(reg.phone || reg.email) : !!reg.shareContact; // QR contatto: clienti solo con consenso, staff sempre se ci sono recapiti
         const qrSize = 34;
         // Orizzontale: QR a destra del testo. Verticale: QR sotto il testo, centrato.
         const qrX = portrait ? (BW - qrSize) / 2 : BW - M - qrSize;
@@ -1025,6 +1028,11 @@
           const nameTooWide = nameLines.some(l => doc.getTextWidth(l) > leftW);
           doc.setFont('helvetica', 'normal');
           doc.setFontSize(14);
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(13);
+          const roleLines = isStaff && reg.staffRole ? doc.splitTextToSize(String(reg.staffRole).toUpperCase(), leftW).slice(0, 1) : [];
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(14);
           const compLines = doc.splitTextToSize(String(reg.company || ''), leftW).slice(0, 2);
           doc.setFont('helvetica', 'bold');
           doc.setFontSize(11);
@@ -1035,9 +1043,10 @@
           const lhName = nameSize * PT * 1.15;
           const total =
             nameLines.length * lhName + 3 +
+            roleLines.length * (13 * PT * 1.2 + 1.5) +
             compLines.length * 14 * PT * 1.2 + 4 +
             titleLines.length * 11 * PT * 1.2 + (speakerLines.length ? 2.5 + speakerLines.length * 10 * PT * 1.25 : 0);
-          return { nameLines, nameTooWide, compLines, titleLines, speakerLines, lhName, total };
+          return { nameLines, nameTooWide, roleLines, compLines, titleLines, speakerLines, lhName, total };
         };
 
         let nameSize = 30;
@@ -1053,6 +1062,10 @@
           v += blk.lhName;
         });
         v += 3;
+        blk.roleLines.forEach(l => {
+          txt(qb, l, M, v + 13 * PT * 0.82, { size: 13, style: 'bold', color: bandRgb });
+          v += 13 * PT * 1.2 + 1.5;
+        });
         blk.compLines.forEach(l => {
           txt(qb, l, M, v + 14 * PT * 0.82, { size: 14, color: GRAY });
           v += 14 * PT * 1.2;
@@ -1085,17 +1098,17 @@
         const qk = Q.back;
         const KW = qk.w;
         const KH = qk.h;
-        rect(qk, 0, 0, KW, 10, rgb);
+        rect(qk, 0, 0, KW, 10, bandRgb);
         txt(qk, 'INFORMAZIONI SUL CORSO', M, 6.9, { size: 10, style: 'bold', color: [255, 255, 255] });
 
         // QR con il codice ticket per il check-in in segreteria
         const ticketCode = reg.ticketCode || ('REG-' + reg.id);
-        const ckSize = 36;
+        const ckSize = isStaff ? 0 : 36;
         // Orizzontale: QR in alto a destra. Verticale: QR in basso, centrato.
         const ckX = portrait ? (KW - ckSize) / 2 : KW - M - ckSize;
         const ckV = portrait ? KH - 16 - 8.2 - ckSize : 15;
-        const infoW = portrait ? KW - 2 * M : ckX - M - 5;
-        try {
+        const infoW = (portrait || isStaff) ? KW - 2 * M : ckX - M - 5;
+        if (!isStaff) try {
           const ckUrl = qrPngDataUrl(ticketCode);
           doc.addImage(ckUrl, 'PNG', qk.x + qk.l + ckX, qk.y + qk.t + ckV, ckSize, ckSize);
           txt(qk, 'CHECK-IN SEGRETERIA', ckX + ckSize / 2, ckV + ckSize + 4, { size: 7, style: 'bold', color: DARK, align: 'center' });
@@ -1973,6 +1986,12 @@
         const [signingTarget, setSigningTarget] = useState(null); // 'company' oppure nome del relatore che sta firmando
         const [sentAttestati, setSentAttestati] = useState([]);
         const [sendingAttestati, setSendingAttestati] = useState(false);
+        // Staff (accoglienza e relatori)
+        const EMPTY_STAFF = { id: null, firstName: '', lastName: '', role: '', company: '', email: '', phone: '', active: true };
+        const [staff, setStaff] = useState([]);
+        const [staffForm, setStaffForm] = useState(EMPTY_STAFF);
+        const [staffBadgeCourseId, setStaffBadgeCourseId] = useState('');
+        const [staffBusy, setStaffBusy] = useState(false);
         // Email a tutti gli iscritti di un corso
         const [mailCourseId, setMailCourseId] = useState(null);
         const [mailSubject, setMailSubject] = useState('');
@@ -2230,9 +2249,16 @@
           if (!supabaseClient) return;
           if (!session) {
             setRegistrations([]);
+            setStaff([]);
             return;
           }
           (async () => {
+            try {
+              const { data: stData, error: stErr } = await supabaseClient.from('staff').select('*').order('last_name', { ascending: true });
+              if (!stErr && stData) {
+                setStaff(stData.map(x => ({ id: x.id, firstName: x.first_name || '', lastName: x.last_name || '', role: x.role || '', company: x.company || '', email: x.email || '', phone: x.phone || '', active: x.active !== false })));
+              }
+            } catch (e) { console.error('Errore caricamento staff:', e); }
             const { data: regData, error: regError } = await supabaseClient.from('registrations').select('*').order('id', { ascending: false });
             if (!regError && regData) {
               setRegistrations(regData.map(r => ({
@@ -2688,6 +2714,110 @@ if (window.emailjs) {
               setBadgeOrientation(previous);
               alert("Errore durante il salvataggio del formato del badge: " + error.message);
             }
+          }
+        };
+
+        // ===== STAFF =====
+        const staffFullName = (p) => `${p.firstName} ${p.lastName}`.trim();
+        const findSigKey = (name) => Object.keys((signatures && signatures.speakers) || {}).find(k => k.trim().toLowerCase() === String(name).trim().toLowerCase());
+
+        const reloadStaff = async () => {
+          const { data, error } = await supabaseClient.from('staff').select('*').order('last_name', { ascending: true });
+          if (error) { alert('Errore caricamento staff: ' + error.message); return; }
+          setStaff((data || []).map(x => ({ id: x.id, firstName: x.first_name || '', lastName: x.last_name || '', role: x.role || '', company: x.company || '', email: x.email || '', phone: x.phone || '', active: x.active !== false })));
+        };
+
+        const handleSaveStaff = async (e) => {
+          e.preventDefault();
+          const f = staffForm;
+          if (!f.firstName.trim() || !f.lastName.trim()) { alert('Inserisci nome e cognome.'); return; }
+          if (!supabaseClient) return;
+          const payload = {
+            first_name: f.firstName.trim(), last_name: f.lastName.trim(), role: f.role.trim(),
+            company: f.company.trim(), email: f.email.trim(), phone: f.phone.trim(), active: f.active
+          };
+          setStaffBusy(true);
+          let error = null;
+          if (f.id) {
+            const old = staff.find(x => x.id === f.id);
+            ({ error } = await supabaseClient.from('staff').update(payload).eq('id', f.id));
+            // se cambia il nome, la firma segue la persona
+            if (!error && old && staffFullName(old).toLowerCase() !== `${payload.first_name} ${payload.last_name}`.toLowerCase()) {
+              const k = findSigKey(staffFullName(old));
+              if (k) {
+                const rest = { ...signatures.speakers };
+                const img = rest[k]; delete rest[k];
+                rest[`${payload.first_name} ${payload.last_name}`] = img;
+                await persistSignatures({ ...signatures, speakers: rest });
+              }
+            }
+          } else {
+            ({ error } = await supabaseClient.from('staff').insert([payload]));
+          }
+          setStaffBusy(false);
+          if (error) { alert(/relation .*staff|does not exist|schema cache/i.test(error.message) ? 'La tabella staff non esiste ancora: esegui lo script SQL 5_staff.sql in Supabase.' : 'Errore salvataggio: ' + error.message); return; }
+          setStaffForm({ ...EMPTY_STAFF, company: companyName });
+          await reloadStaff();
+        };
+
+        const handleEditStaff = (p) => { setStaffForm({ ...p }); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+
+        const handleToggleStaffActive = async (p) => {
+          const { error } = await supabaseClient.from('staff').update({ active: !p.active }).eq('id', p.id);
+          if (error) { alert('Errore: ' + error.message); return; }
+          await reloadStaff();
+        };
+
+        const handleDeleteStaff = async (p) => {
+          const inCourses = courses.filter(c => (c.speaker || '').trim().toLowerCase() === staffFullName(p).toLowerCase()).length;
+          if (!confirm(`Eliminare ${staffFullName(p)} dallo staff?` + (inCourses ? `\n\nÈ indicato come relatore in ${inCourses} corsi: i corsi restano com'è, ma senza più la scheda staff.` : ''))) return;
+          const { error } = await supabaseClient.from('staff').delete().eq('id', p.id);
+          if (error) { alert('Errore: ' + error.message); return; }
+          await reloadStaff();
+        };
+
+        // Importa i relatori già presenti nei corsi / nelle firme come persone dello staff
+        const missingSpeakers = Array.from(new Set(
+          [...courses.map(c => c.speaker), ...Object.keys((signatures && signatures.speakers) || {})]
+            .map(x => (x || '').trim()).filter(Boolean)
+        )).filter(n => !staff.some(p => staffFullName(p).toLowerCase() === n.toLowerCase()));
+
+        const handleImportSpeakers = async () => {
+          if (!missingSpeakers.length) return;
+          if (!confirm(`Aggiungere allo staff questi relatori già usati nei corsi?\n\n${missingSpeakers.join('\n')}\n\nIl cognome viene riconosciuto in automatico: potrai correggere ogni scheda.`)) return;
+          const rows = missingSpeakers.map(n => {
+            const nm = splitFullName(n);
+            return { first_name: nm.firstName, last_name: nm.lastName || n, role: 'Relatore', company: companyName, active: true };
+          });
+          const { error } = await supabaseClient.from('staff').insert(rows);
+          if (error) { alert('Errore importazione: ' + error.message); return; }
+          await reloadStaff();
+        };
+
+        // Badge personale dello staff (stesso formato dei clienti, con fascia STAFF)
+        const handleStaffBadge = async (p) => {
+          if (badgeBusy) return;
+          const course = courses.find(c => String(c.id) === String(staffBadgeCourseId));
+          if (!course) { alert('Scegli prima il corso per cui stampare il badge.'); return; }
+          const win = window.open('', '_blank');
+          if (win) win.document.write('<p style="font-family:sans-serif;padding:24px">Creazione del badge in corso, attendere...</p>');
+          setBadgeBusy(true);
+          try {
+            const pseudoReg = {
+              isStaff: true,
+              id: 'STAFF-' + p.id,
+              fullName: staffFullName(p), firstName: p.firstName, lastName: p.lastName,
+              company: p.company || companyName, staffRole: p.role,
+              phone: p.phone, email: p.email,
+              brandName: course.brandName, courseTitle: course.title, date: course.date
+            };
+            await buildBadgePdf(pseudoReg, { brands, companyName, course, orientation: badgeOrientation, targetWin: win });
+          } catch (err) {
+            console.error('Errore badge staff:', err);
+            if (win) win.close();
+            alert('Errore durante la creazione del badge.');
+          } finally {
+            setBadgeBusy(false);
           }
         };
 
@@ -4067,6 +4197,7 @@ if (window.emailjs) {
                       <button onClick={() => setAdminTab('courses-management')} className={`text-xs px-3.5 py-2 rounded-xl font-bold transition-all ${adminTab === 'courses-management' ? 'bg-[#8b1e1e] text-white shadow-md' : 'bg-white/10 text-white hover:bg-white/20'}`}>📚 Gestione Corsi & Iscritti</button>
                       <button onClick={() => setAdminTab('courses-history')} className={`text-xs px-3.5 py-2 rounded-xl font-bold transition-all ${adminTab === 'courses-history' ? 'bg-[#8b1e1e] text-white shadow-md' : 'bg-white/10 text-white hover:bg-white/20'}`}>🗂 Storico Corsi</button>
                       <button onClick={() => setAdminTab('brands-management')} className={`text-xs px-3.5 py-2 rounded-xl font-bold transition-all ${adminTab === 'brands-management' ? 'bg-[#8b1e1e] text-white shadow-md' : 'bg-white/10 text-white hover:bg-white/20'}`}>🏷 Marchi & Sfondi</button>
+                      <button onClick={() => { setAdminTab('staff-management'); if (!staffForm.id && !staffForm.company) setStaffForm({ ...EMPTY_STAFF, company: companyName }); if (!staffBadgeCourseId) { const nx = courses.filter(c => !isCourseExpired(c.date)).sort((a, b) => (parseCourseDate(a.date) || 0) - (parseCourseDate(b.date) || 0))[0]; if (nx) setStaffBadgeCourseId(String(nx.id)); } }} className={`text-xs px-3.5 py-2 rounded-xl font-bold transition-all ${adminTab === 'staff-management' ? 'bg-[#8b1e1e] text-white shadow-md' : 'bg-white/10 text-white hover:bg-white/20'}`}>👥 Staff</button>
                       <button onClick={() => { setEditingCourseId(null); setAdminTab('add-course'); }} className={`text-xs px-3.5 py-2 rounded-xl font-bold transition-all ${adminTab === 'add-course' ? 'bg-[#8b1e1e] text-white shadow-md' : 'bg-white/10 text-white hover:bg-white/20'}`}>➕ Nuovo Corso</button>
                       <button onClick={() => setAdminTab('branding')} className={`text-xs px-3.5 py-2 rounded-xl font-bold transition-all ${adminTab === 'branding' ? 'bg-[#8b1e1e] text-white shadow-md' : 'bg-white/10 text-white hover:bg-white/20'}`}>🎨 Azienda</button>
                     </div>
@@ -4658,26 +4789,85 @@ if (window.emailjs) {
                           )}
                         </div>
 
-                        <div className="border border-slate-200 rounded-xl p-4 bg-slate-50 space-y-3">
-                          <p className="text-xs font-bold text-slate-700">Relatori (la firma viene scelta in base al relatore del corso)</p>
-                          {signatureSpeakers.map(name => {
-                            const sigKey = Object.keys(signatures.speakers || {}).find(k => k.trim().toLowerCase() === name.toLowerCase());
+                        <div className="border border-slate-200 rounded-xl p-4 bg-slate-50 flex items-center justify-between gap-3 flex-wrap">
+                          <p className="text-xs text-slate-600">Le firme dei <strong>relatori</strong> ora si gestiscono nella scheda di ogni persona, nella sezione <strong>👥 Staff</strong>.</p>
+                          <button type="button" onClick={() => setAdminTab('staff-management')} className="bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-bold px-3 py-1.5 rounded-lg text-xs">Vai a Staff</button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {adminTab === 'staff-management' && (
+                    <div className="w-full space-y-6">
+                      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
+                        <div className="flex items-start justify-between gap-3 flex-wrap mb-4">
+                          <div>
+                            <h3 className="text-lg font-bold text-slate-900">{staffForm.id ? '✏ Modifica persona dello staff' : '➕ Nuova persona dello staff'}</h3>
+                            <p className="text-xs text-slate-500">Accoglienza e relatori: ognuno ha il proprio badge, e chi fa il relatore anche la propria firma.</p>
+                          </div>
+                          {missingSpeakers.length > 0 && (
+                            <button type="button" onClick={handleImportSpeakers} className="bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 font-bold px-3 py-2 rounded-lg text-xs">⬇ Importa {missingSpeakers.length} relator{missingSpeakers.length === 1 ? 'e' : 'i'} già usat{missingSpeakers.length === 1 ? 'o' : 'i'} nei corsi</button>
+                          )}
+                        </div>
+                        <form onSubmit={handleSaveStaff} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                          <div><label className="block text-xs font-semibold text-slate-700 mb-1">Nome *</label>
+                            <input required value={staffForm.firstName} onChange={e => setStaffForm({ ...staffForm, firstName: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" /></div>
+                          <div><label className="block text-xs font-semibold text-slate-700 mb-1">Cognome *</label>
+                            <input required value={staffForm.lastName} onChange={e => setStaffForm({ ...staffForm, lastName: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" /></div>
+                          <div><label className="block text-xs font-semibold text-slate-700 mb-1">Ruolo / qualifica</label>
+                            <input value={staffForm.role} onChange={e => setStaffForm({ ...staffForm, role: e.target.value })} placeholder="Es. Relatore, Segreteria, Tecnico" className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" /></div>
+                          <div><label className="block text-xs font-semibold text-slate-700 mb-1">Azienda</label>
+                            <input value={staffForm.company} onChange={e => setStaffForm({ ...staffForm, company: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" /></div>
+                          <div><label className="block text-xs font-semibold text-slate-700 mb-1">Email</label>
+                            <input type="email" value={staffForm.email} onChange={e => setStaffForm({ ...staffForm, email: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" /></div>
+                          <div><label className="block text-xs font-semibold text-slate-700 mb-1">Telefono</label>
+                            <input value={staffForm.phone} onChange={e => setStaffForm({ ...staffForm, phone: e.target.value })} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl" /></div>
+                          <label className="flex items-center gap-2 text-xs font-semibold text-slate-700"><input type="checkbox" checked={staffForm.active} onChange={e => setStaffForm({ ...staffForm, active: e.target.checked })} /> Attivo (compare tra i relatori dei corsi)</label>
+                          <div className="sm:col-span-2 lg:col-span-2 flex gap-2 justify-end">
+                            {staffForm.id && <button type="button" onClick={() => setStaffForm({ ...EMPTY_STAFF, company: companyName })} className="px-4 py-2.5 rounded-xl border border-slate-300 text-sm font-bold text-slate-700">Annulla modifica</button>}
+                            <button disabled={staffBusy} className="px-5 py-2.5 rounded-xl bg-[#1b365d] text-white text-sm font-black disabled:opacity-60">{staffForm.id ? 'Salva modifiche' : 'Aggiungi allo staff'}</button>
+                          </div>
+                        </form>
+                        {!staffForm.id && <p className="text-[11px] text-slate-400 mt-3">La firma si aggiunge dopo il salvataggio, dalla scheda della persona qui sotto.</p>}
+                      </div>
+
+                      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
+                        <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
+                          <h3 className="text-lg font-bold text-slate-900">👥 Staff ({staff.length})</h3>
+                          <div className="flex items-center gap-2 text-xs">
+                            <span className="font-semibold text-slate-600">Badge per il corso:</span>
+                            <select value={staffBadgeCourseId} onChange={e => setStaffBadgeCourseId(e.target.value)} className="px-2.5 py-2 border border-slate-300 rounded-lg text-xs bg-white max-w-[280px]">
+                              <option value="">Scegli il corso…</option>
+                              {courses.filter(c => !isCourseExpired(c.date)).map(c => <option key={c.id} value={String(c.id)}>{c.date} · {c.title}</option>)}
+                            </select>
+                          </div>
+                        </div>
+                        {staff.length === 0 && <p className="text-sm text-slate-400 py-4 text-center">Nessuna persona nello staff. Aggiungila qui sopra{missingSpeakers.length ? ' oppure importa i relatori già usati' : ''}.</p>}
+                        <div className="space-y-3">
+                          {staff.map(p => {
+                            const name = staffFullName(p);
+                            const sigKey = findSigKey(name);
                             const sig = sigKey ? signatures.speakers[sigKey] : '';
                             return (
-                              <div key={name} className="bg-white border border-slate-200 rounded-lg p-3">
-                                <div className="flex items-center gap-3 flex-wrap">
-                                <span className="text-xs font-bold text-slate-800 min-w-[140px]">🎤 {name}</span>
-                                {sig ? (
-                                  <img src={sig} alt={`Firma ${name}`} className="h-12 max-w-[160px] object-contain bg-white border border-slate-200 rounded p-1" />
-                                ) : (
-                                  <span className="text-xs text-slate-400 italic">Nessuna firma</span>
-                                )}
-                                <button type="button" onClick={() => setSigningTarget(sigKey || name)} className="bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-bold px-3 py-1.5 rounded-lg text-xs">
-                                  {sig ? '✍ Rifai la firma' : '✍ Firma ora'}
-                                </button>
-                                {sig && (
-                                  <button type="button" onClick={() => handleSignatureRemove(sigKey || name)} className="text-xs font-bold text-red-600 hover:underline">Rimuovi</button>
-                                )}
+                              <div key={p.id} className={`border rounded-xl p-4 ${p.active ? 'bg-slate-50 border-slate-200' : 'bg-slate-100 border-slate-200 opacity-70'}`}>
+                                <div className="flex items-start justify-between gap-3 flex-wrap">
+                                  <div className="min-w-0">
+                                    <div className="font-extrabold text-slate-900"><span className="uppercase">{p.lastName}</span> {p.firstName} {!p.active && <span className="text-[10px] font-bold text-slate-500 bg-white border border-slate-300 rounded px-1.5 py-0.5 ml-1">NON ATTIVO</span>}</div>
+                                    <div className="text-xs text-slate-600">{[p.role, p.company].filter(Boolean).join(' · ')}</div>
+                                    <div className="text-xs text-slate-500 mt-0.5">{[p.phone && '📞 ' + p.phone, p.email && '✉ ' + p.email].filter(Boolean).join('   ')}</div>
+                                  </div>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    <button onClick={() => handleStaffBadge(p)} disabled={badgeBusy} className="h-8 px-2.5 rounded-lg text-xs font-semibold border bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border-indigo-200 disabled:opacity-60">🏷 Badge</button>
+                                    <button onClick={() => handleEditStaff(p)} className="h-8 px-2.5 rounded-lg text-xs font-semibold border bg-sky-50 hover:bg-sky-100 text-sky-900 border-sky-200">✏ Modifica</button>
+                                    <button onClick={() => handleToggleStaffActive(p)} className="h-8 px-2.5 rounded-lg text-xs font-semibold border bg-white hover:bg-slate-100 text-slate-700 border-slate-300">{p.active ? '✓ Attivo' : '✕ Non attivo'}</button>
+                                    <button onClick={() => handleDeleteStaff(p)} className="h-8 px-2.5 rounded-lg text-xs font-semibold border bg-red-50 hover:bg-red-100 text-red-800 border-red-200">🗑 Elimina</button>
+                                  </div>
+                                </div>
+                                <div className="mt-3 pt-3 border-t border-slate-200 flex items-center gap-3 flex-wrap">
+                                  <span className="text-xs font-bold text-slate-700">✍ Firma (relatore)</span>
+                                  {sig ? <img src={sig} alt={`Firma ${name}`} className="h-12 max-w-[160px] object-contain bg-white border border-slate-200 rounded p-1" /> : <span className="text-xs text-slate-400 italic">Nessuna firma</span>}
+                                  <button type="button" onClick={() => setSigningTarget(sigKey || name)} className="bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 font-bold px-3 py-1.5 rounded-lg text-xs">{sig ? '✍ Rifai la firma' : '✍ Firma ora'}</button>
+                                  {sig && <button type="button" onClick={() => handleSignatureRemove(sigKey || name)} className="text-xs font-bold text-red-600 hover:underline">Rimuovi</button>}
                                 </div>
                                 {signingTarget === (sigKey || name) && (
                                   <SignaturePad onSave={(dataUrl) => handleSignatureSave(sigKey || name, dataUrl)} onCancel={() => setSigningTarget(null)} />
@@ -4724,7 +4914,17 @@ if (window.emailjs) {
                           </div>
                           <div>
                             <label className="block text-xs font-semibold text-slate-700 mb-1">Relatore del Corso *</label>
-                            <input type="text" name="speaker" required value={newCourseData.speaker} onChange={handleNewCourseChange} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#1b365d]" placeholder="Es. Ermanno Zanardi" />
+                            {staff.some(p => p.active) ? (
+                              <select name="speaker" required value={newCourseData.speaker} onChange={handleNewCourseChange} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#1b365d] bg-white">
+                                <option value="">Scegli il relatore…</option>
+                                {Array.from(new Set([...staff.filter(p => p.active).map(staffFullName), newCourseData.speaker].filter(Boolean))).map(n => (
+                                  <option key={n} value={n}>{n}{staff.some(p => staffFullName(p) === n) ? '' : ' (non nello staff)'}</option>
+                                ))}
+                              </select>
+                            ) : (
+                              <input type="text" name="speaker" required value={newCourseData.speaker} onChange={handleNewCourseChange} className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#1b365d]" placeholder="Es. Ermanno Zanardi" />
+                            )}
+                            <p className="text-[11px] text-slate-400 mt-1">L'elenco dei relatori si gestisce nella sezione <button type="button" onClick={() => setAdminTab('staff-management')} className="underline font-semibold">👥 Staff</button> (con firma e badge).</p>
                           </div>
                         </div>
 
